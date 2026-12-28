@@ -22,12 +22,21 @@ async def health_check() -> dict[str, str]:
     return {"status": "ok"}
 
 
-@places_router.get("")
+@places_router.get(
+    "",
+    summary="List places",
+    description="Returns all places currently stored by the service.",
+)
 async def list_places() -> dict[int, dict[str, str]]:
     return places
 
 
-@places_router.post("", status_code=status.HTTP_201_CREATED)
+@places_router.post(
+    "",
+    status_code=status.HTTP_201_CREATED,
+    summary="Create a place",
+    description="Creates a new place and returns it with its generated identifier.",
+)
 async def create_place(place: dict[str, str]) -> dict[str, str | int]:
     global next_place_id
 
@@ -37,7 +46,16 @@ async def create_place(place: dict[str, str]) -> dict[str, str | int]:
     return {"id": place_id, **place}
 
 
-@places_router.get("/{place_id}")
+@places_router.get(
+    "/{place_id}",
+    summary="Get a place",
+    description="Returns one place by its numeric identifier.",
+    responses={
+        status.HTTP_404_NOT_FOUND: {
+            "description": "Place was not found",
+        },
+    },
+)
 async def get_place(place_id: int) -> dict[str, str | int]:
     place = places.get(place_id)
     if place is None:
@@ -48,7 +66,16 @@ async def get_place(place_id: int) -> dict[str, str | int]:
     return {"id": place_id, **place}
 
 
-@places_router.put("/{place_id}")
+@places_router.put(
+    "/{place_id}",
+    summary="Update a place",
+    description="Replaces the content of an existing place.",
+    responses={
+        status.HTTP_404_NOT_FOUND: {
+            "description": "Place was not found",
+        },
+    },
+)
 async def update_place(place_id: int, place: dict[str, str]) -> dict[str, str | int]:
     if place_id not in places:
         raise HTTPException(
@@ -59,7 +86,20 @@ async def update_place(place_id: int, place: dict[str, str]) -> dict[str, str | 
     return {"id": place_id, **place}
 
 
-@places_router.delete("/{place_id}", status_code=status.HTTP_204_NO_CONTENT)
+@places_router.delete(
+    "/{place_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Delete a place",
+    description="Deletes an existing place. A successful response has no body.",
+    responses={
+        status.HTTP_204_NO_CONTENT: {
+            "description": "Place deleted successfully",
+        },
+        status.HTTP_404_NOT_FOUND: {
+            "description": "Place was not found",
+        },
+    },
+)
 async def delete_place(place_id: int) -> Response:
     if place_id not in places:
         raise HTTPException(
