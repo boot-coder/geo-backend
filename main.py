@@ -1,7 +1,10 @@
 from typing import Annotated
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 
 from fastapi import (
     APIRouter,
+    Depends,
     FastAPI,
     Header,
     HTTPException,
@@ -14,12 +17,25 @@ from fastapi import (
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+from sqlalchemy import or_
+from sqlalchemy.orm import Session
+
+from database import engine, get_db
+from models import PlaceRecord
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    del app
+    yield
+    engine.dispose()
 
 
 app = FastAPI(
     title="Geo Backend",
     description="Backend API for learning professional FastAPI development.",
     version="0.1.0",
+    lifespan=lifespan,
 )
 
 
@@ -95,10 +111,6 @@ class PlacePublic(BaseModel):
     city: str
 
 
-places: dict[int, PlaceCreate] = {}
-next_place_id = 1
-
-
 @app.get("/")
 async def read_root() -> dict[str, str]:
     return {"message": "Welcome to Geo Backend"}
@@ -117,6 +129,7 @@ async def health_check() -> dict[str, str]:
 )
 async def list_places(
     response: Response,
+    db: Annotated[Session, Depends(get_db)],
     skip: Annotated[int, Query(ge=0, description="Number of places to skip")] = 0,
     limit: Annotated[
         int,
@@ -134,17 +147,19 @@ async def list_places(
     if x_request_id is not None:
         response.headers["X-Request-ID"] = x_request_id
 
-    filtered_places = [
-        (place_id, place)
-        for place_id, place in places.items()
-        if search is None
-        or search.casefold() in place.name.casefold()
-        or search.casefold() in place.city.casefold()
-    ]
-    paginated_places = filtered_places[skip : skip + limit]
+    query = db.query(PlaceRecord)
+    if search is not None:
+        search_pattern = f"%{search}%"
+        query = query.filter(
+            or_(
+                PlaceRecord.name.ilike(search_pattern),
+                PlaceRecord.city.ilike(search_pattern),
+            )
+        )
+    paginated_places = query.offset(skip).limit(limit).all()
     return [
-        PlacePublic(id=place_id, **place.model_dump())
-        for place_id, place in paginated_places
+        PlacePublic(id=place.id, name=place.name, city=place.city)
+        for place in paginated_places
     ]
 
 
@@ -160,14 +175,17 @@ async def list_places(
         },
     },
 )
-async def create_place(response: Response, place: PlaceCreate) -> PlacePublic:
-    global next_place_id
-
-    place_id = next_place_id
-    next_place_id += 1
-    places[place_id] = place
-    response.headers["Location"] = f"/places/{place_id}"
-    return PlacePublic(id=place_id, **place.model_dump())
+async def create_place(
+    response: Response,
+    place: PlaceCreate,
+    db: Annotated[Session, Depends(get_db)],
+) -> PlacePublic:
+    record = PlaceRecord(name=place.name, city=place.city)
+    db.add(record)
+    db.commit()
+    db.refresh(record)
+    response.headers["Location"] = f"/places/{record.id}"
+    return PlacePublic(id=record.id, name=record.name, city=record.city)
 
 
 @places_router.get(
@@ -183,14 +201,15 @@ async def create_place(response: Response, place: PlaceCreate) -> PlacePublic:
 )
 async def get_place(
     place_id: Annotated[int, Path(gt=0, description="Numeric place identifier")],
+    db: Annotated[Session, Depends(get_db)],
 ) -> PlacePublic:
-    place = places.get(place_id)
+    place = db.query(PlaceRecord).filter(PlaceRecord.id == place_id).first()
     if place is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Place {place_id} was not found",
         )
-    return PlacePublic(id=place_id, **place.model_dump())
+    return PlacePublic(id=place.id, name=place.name, city=place.city)
 
 
 @places_router.put(
@@ -207,14 +226,19 @@ async def get_place(
 async def update_place(
     place_id: Annotated[int, Path(gt=0, description="Numeric place identifier")],
     place: PlaceUpdate,
+    db: Annotated[Session, Depends(get_db)],
 ) -> PlacePublic:
-    if place_id not in places:
+    record = db.query(PlaceRecord).filter(PlaceRecord.id == place_id).first()
+    if record is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Place {place_id} was not found",
         )
-    places[place_id] = place
-    return PlacePublic(id=place_id, **place.model_dump())
+    record.name = place.name
+    record.city = place.city
+    db.commit()
+    db.refresh(record)
+    return PlacePublic(id=record.id, name=record.name, city=record.city)
 
 
 @places_router.delete(
@@ -233,13 +257,16 @@ async def update_place(
 )
 async def delete_place(
     place_id: Annotated[int, Path(gt=0, description="Numeric place identifier")],
+    db: Annotated[Session, Depends(get_db)],
 ) -> Response:
-    if place_id not in places:
+    record = db.query(PlaceRecord).filter(PlaceRecord.id == place_id).first()
+    if record is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Place {place_id} was not found",
         )
-    del places[place_id]
+    db.delete(record)
+    db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
