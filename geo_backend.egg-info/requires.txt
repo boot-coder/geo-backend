@@ -1,5 +1,6 @@
 fastapi[standard]<1,>=0.170
 pydantic-settings<3,>=2.7
+PyJWT<3,>=2.10
 email-validator<3,>=2
 sqlalchemy<2.1,>=2.0
 psycopg[binary]<4,>=3.2

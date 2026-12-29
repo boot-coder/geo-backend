@@ -2,6 +2,7 @@ from typing import Annotated
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
+import jwt
 from fastapi import (
     APIRouter,
     Depends,
@@ -16,20 +17,33 @@ from fastapi import (
 )
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy import or_
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
-from database import engine, get_db
+from database import engine, get_db, settings
 from models import PlaceRecord, UserRecord
-from security import hash_password
+from security import (
+    DUMMY_PASSWORD_HASH,
+    create_access_token,
+    decode_access_token,
+    hash_password,
+    verify_password,
+)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     del app
+    if settings.jwt_secret_key is None:
+        raise RuntimeError(
+            "JWT_SECRET_KEY is required. Add a random secret of at least 32 bytes to the environment."
+        )
+    if len(settings.jwt_secret_key.get_secret_value().encode("utf-8")) < 32:
+        raise RuntimeError("JWT_SECRET_KEY must contain at least 32 bytes")
     yield
     engine.dispose()
 
@@ -62,6 +76,7 @@ async def http_exception_handler(
                 "message": message,
             }
         },
+        headers=exc.headers,
     )
 
 
@@ -91,6 +106,7 @@ async def validation_exception_handler(
 
 places_router = APIRouter(prefix="/places", tags=["places"])
 auth_router = APIRouter(prefix="/auth", tags=["authentication"])
+bearer_scheme = HTTPBearer(auto_error=False)
 
 
 class UserRegister(BaseModel):
@@ -108,6 +124,110 @@ class UserRegister(BaseModel):
 class UserPublic(BaseModel):
     id: int
     email: EmailStr
+
+
+class LoginRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    email: EmailStr
+    password: str = Field(min_length=1, max_length=128)
+
+    @field_validator("email", mode="after")
+    @classmethod
+    def normalize_email(cls, value: EmailStr) -> str:
+        return str(value).casefold()
+
+
+class AccessToken(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
+    expires_in: int
+
+
+def authentication_error() -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail={
+            "code": "INVALID_CREDENTIALS",
+            "message": "Authentication credentials are invalid",
+        },
+        headers={"WWW-Authenticate": "Bearer"},
+    )
+
+
+async def get_current_user(
+    credentials: Annotated[
+        HTTPAuthorizationCredentials | None,
+        Depends(bearer_scheme),
+    ],
+    db: Annotated[Session, Depends(get_db)],
+) -> UserRecord:
+    if credentials is None or credentials.scheme.lower() != "bearer":
+        raise authentication_error()
+
+    try:
+        claims = decode_access_token(credentials.credentials)
+    except jwt.InvalidTokenError:
+        raise authentication_error() from None
+
+    subject = claims.get("sub")
+    if not isinstance(subject, str) or not subject.isdecimal():
+        raise authentication_error()
+
+    user = db.query(UserRecord).filter(UserRecord.id == int(subject)).first()
+    if user is None:
+        raise authentication_error()
+    return user
+
+
+@auth_router.post(
+    "/login",
+    response_model=AccessToken,
+    summary="Log in",
+    description="Verifies account credentials and returns a short-lived bearer token.",
+    responses={
+        status.HTTP_401_UNAUTHORIZED: {
+            "description": "Email or password is invalid",
+        },
+        status.HTTP_422_UNPROCESSABLE_CONTENT: {
+            "description": "Request body failed validation",
+        },
+    },
+)
+async def login(
+    credentials: LoginRequest,
+    db: Annotated[Session, Depends(get_db)],
+) -> AccessToken:
+    user = db.query(UserRecord).filter(UserRecord.email == credentials.email).first()
+    password_matches = await run_in_threadpool(
+        verify_password,
+        credentials.password,
+        user.password_hash if user is not None else DUMMY_PASSWORD_HASH,
+    )
+    if user is None or not password_matches:
+        raise authentication_error()
+
+    return AccessToken(
+        access_token=create_access_token(str(user.id)),
+        expires_in=settings.access_token_expire_minutes * 60,
+    )
+
+
+@auth_router.get(
+    "/me",
+    response_model=UserPublic,
+    summary="Get the authenticated user",
+    description="Returns the account associated with the bearer access token.",
+    responses={
+        status.HTTP_401_UNAUTHORIZED: {
+            "description": "Bearer token is missing, invalid, or expired",
+        },
+    },
+)
+async def read_current_user(
+    user: Annotated[UserRecord, Depends(get_current_user)],
+) -> UserPublic:
+    return UserPublic(id=user.id, email=user.email)
 
 
 @auth_router.post(

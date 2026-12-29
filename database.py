@@ -1,5 +1,6 @@
 from collections.abc import Iterator
 
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy import create_engine
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
@@ -7,6 +8,8 @@ from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 class Settings(BaseSettings):
     database_url: str
+    jwt_secret_key: SecretStr | None = None
+    access_token_expire_minutes: int = Field(default=15, ge=1, le=60)
 
     model_config = SettingsConfigDict(
         env_file=".env",

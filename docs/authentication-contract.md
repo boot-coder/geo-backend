@@ -2,10 +2,9 @@
 
 Base path: `/auth`
 
-This contract separates the implemented registration endpoint from the planned
-login endpoints. Only `POST /auth/register` is available in the application
-today; login and authenticated-user endpoints are design targets, not working
-routes yet.
+The registration, login, and authenticated-user endpoints described below are
+implemented. Refresh tokens, logout/revocation, roles, and permissions remain
+out of scope.
 
 ## Shared response conventions
 
@@ -63,13 +62,11 @@ Unknown fields are rejected.
 | `409 Conflict` | `EMAIL_ALREADY_REGISTERED` | An account with this email already exists |
 | `422 Unprocessable Content` | `VALIDATION_ERROR` | Email or password failed validation |
 
-## Planned login contract — not implemented
-
-### `POST /auth/login`
+## `POST /auth/login` — implemented
 
 Accept JSON credentials and return a short-lived access token.
 
-Request:
+### Request
 
 ```json
 {
@@ -78,7 +75,7 @@ Request:
 }
 ```
 
-Success — `200 OK`:
+### Success — `200 OK`
 
 ```json
 {
@@ -88,24 +85,47 @@ Success — `200 OK`:
 }
 ```
 
-Invalid email/password combinations return the same `401 Unauthorized` error
-(`INVALID_CREDENTIALS`) so the response does not reveal whether an account
-exists. Access tokens are intended to expire after 15 minutes.
+### Errors
+
+| Status | Error code | Meaning |
+| --- | --- | --- |
+| `401 Unauthorized` | `INVALID_CREDENTIALS` | Email/password is invalid |
+| `422 Unprocessable Content` | `VALIDATION_ERROR` | Request body failed validation |
+
+Unknown email and wrong password produce the same response so the API does not
+reveal whether an account exists. Access tokens expire after 15 minutes. A
+random signing secret of at least 32 bytes must be configured as
+`JWT_SECRET_KEY`; it must not be committed.
 
 ### Using an access token
 
-Send the token in the standard HTTP authorization header:
+Send the token in the standard HTTP authorization header when calling a
+protected endpoint:
 
 ```http
 Authorization: Bearer <signed-token>
 ```
 
-Protected endpoints will reject a missing, invalid, or expired token with
-`401 Unauthorized`. A valid identity without the required permission will get
-`403 Forbidden`.
+Missing, invalid, or expired tokens return `401 Unauthorized` with the
+`INVALID_CREDENTIALS` error code and a `WWW-Authenticate: Bearer` header.
+
+## `GET /auth/me` — implemented
+
+Return the account associated with a valid bearer token.
+
+Success — `200 OK`:
+
+```json
+{
+  "id": 42,
+  "email": "learner@example.com"
+}
+```
+
+Missing, invalid, or expired tokens return `401 Unauthorized`.
 
 ### Scope boundary
 
 This contract does not define refresh tokens, logout/revocation, roles, or
-permissions yet. Those need explicit policy and will be added in later
-authentication/authorization steps before those features are implemented.
+permissions yet. A valid identity without a required permission will receive
+`403 Forbidden` when authorization rules are introduced.

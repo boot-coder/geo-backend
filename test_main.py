@@ -1,14 +1,18 @@
 from fastapi.testclient import TestClient
+from datetime import datetime, timedelta, timezone
+import jwt
+from pydantic import SecretStr
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from database import Base, get_db
+from database import Base, get_db, settings
 from main import app
 from models import UserRecord
 from security import verify_password
 
 
+TEST_JWT_SECRET = "test-only-secret-key-with-at-least-32-bytes"
 test_engine = create_engine(
     "sqlite://",
     connect_args={"check_same_thread": False},
@@ -26,6 +30,7 @@ def override_get_db():
 
 
 app.dependency_overrides[get_db] = override_get_db
+settings.jwt_secret_key = SecretStr(TEST_JWT_SECRET)
 client = TestClient(app)
 
 
@@ -52,7 +57,11 @@ def test_openapi_schema() -> None:
     response = client.get("/openapi.json")
 
     assert response.status_code == 200
-    assert response.json()["info"]["title"] == "Geo Backend"
+    schema = response.json()
+    assert schema["info"]["title"] == "Geo Backend"
+    assert "/auth/login" in schema["paths"]
+    assert "/auth/me" in schema["paths"]
+    assert schema["components"]["securitySchemes"]["HTTPBearer"]
 
 
 def test_create_list_and_get_place() -> None:
@@ -212,3 +221,84 @@ def test_registration_validates_email_and_password_length() -> None:
 
     assert invalid_email.status_code == 422
     assert short_password.status_code == 422
+
+
+def test_login_returns_bearer_token_and_protected_me_endpoint() -> None:
+    client.post(
+        "/auth/register",
+        json={"email": "Learner@Example.com", "password": "correct horse battery"},
+    )
+
+    login_response = client.post(
+        "/auth/login",
+        json={"email": "LEARNER@example.com", "password": "correct horse battery"},
+    )
+
+    assert login_response.status_code == 200
+    token_data = login_response.json()
+    assert token_data["token_type"] == "bearer"
+    assert token_data["expires_in"] == 900
+    assert token_data["access_token"]
+
+    me_response = client.get(
+        "/auth/me",
+        headers={"Authorization": f"Bearer {token_data['access_token']}"},
+    )
+    assert me_response.status_code == 200
+    assert me_response.json() == {"id": 1, "email": "learner@example.com"}
+
+
+def test_login_uses_same_error_for_unknown_email_and_wrong_password() -> None:
+    client.post(
+        "/auth/register",
+        json={"email": "learner@example.com", "password": "correct horse battery"},
+    )
+
+    wrong_password = client.post(
+        "/auth/login",
+        json={"email": "learner@example.com", "password": "incorrect password"},
+    )
+    unknown_email = client.post(
+        "/auth/login",
+        json={"email": "unknown@example.com", "password": "incorrect password"},
+    )
+
+    assert wrong_password.status_code == unknown_email.status_code == 401
+    assert wrong_password.json() == unknown_email.json()
+    assert wrong_password.json()["error"]["code"] == "INVALID_CREDENTIALS"
+
+
+def test_me_rejects_missing_and_invalid_tokens() -> None:
+    missing_token = client.get("/auth/me")
+    invalid_token = client.get(
+        "/auth/me",
+        headers={"Authorization": "Bearer not-a-valid-token"},
+    )
+
+    for response in (missing_token, invalid_token):
+        assert response.status_code == 401
+        assert response.headers["www-authenticate"] == "Bearer"
+        assert response.json()["error"]["code"] == "INVALID_CREDENTIALS"
+
+
+def test_me_rejects_expired_token() -> None:
+    now = datetime.now(timezone.utc)
+    expired_token = jwt.encode(
+        {
+            "sub": "1",
+            "iss": "geo-backend",
+            "aud": "geo-backend-api",
+            "iat": now - timedelta(hours=1),
+            "exp": now - timedelta(minutes=1),
+        },
+        TEST_JWT_SECRET,
+        algorithm="HS256",
+    )
+
+    response = client.get(
+        "/auth/me",
+        headers={"Authorization": f"Bearer {expired_token}"},
+    )
+
+    assert response.status_code == 401
+    assert response.json()["error"]["code"] == "INVALID_CREDENTIALS"
