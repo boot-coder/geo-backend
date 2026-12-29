@@ -1,4 +1,6 @@
-from fastapi import APIRouter, FastAPI, HTTPException, Response, status
+from typing import Annotated
+
+from fastapi import APIRouter, FastAPI, Header, HTTPException, Path, Query, Response, status
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
@@ -56,10 +58,36 @@ async def health_check() -> dict[str, str]:
     description="Returns all places currently stored by the service.",
     response_model=list[PlacePublic],
 )
-async def list_places() -> list[PlacePublic]:
+async def list_places(
+    response: Response,
+    skip: Annotated[int, Query(ge=0, description="Number of places to skip")] = 0,
+    limit: Annotated[
+        int,
+        Query(ge=1, le=100, description="Maximum number of places to return"),
+    ] = 10,
+    search: Annotated[
+        str | None,
+        Query(min_length=1, max_length=100, description="Filter by place name or city"),
+    ] = None,
+    x_request_id: Annotated[
+        str | None,
+        Header(alias="X-Request-ID", min_length=1),
+    ] = None,
+) -> list[PlacePublic]:
+    if x_request_id is not None:
+        response.headers["X-Request-ID"] = x_request_id
+
+    filtered_places = [
+        (place_id, place)
+        for place_id, place in places.items()
+        if search is None
+        or search.casefold() in place.name.casefold()
+        or search.casefold() in place.city.casefold()
+    ]
+    paginated_places = filtered_places[skip : skip + limit]
     return [
         PlacePublic(id=place_id, **place.model_dump())
-        for place_id, place in places.items()
+        for place_id, place in paginated_places
     ]
 
 
@@ -96,7 +124,9 @@ async def create_place(response: Response, place: PlaceCreate) -> PlacePublic:
     },
     response_model=PlacePublic,
 )
-async def get_place(place_id: int) -> PlacePublic:
+async def get_place(
+    place_id: Annotated[int, Path(gt=0, description="Numeric place identifier")],
+) -> PlacePublic:
     place = places.get(place_id)
     if place is None:
         raise HTTPException(
@@ -117,7 +147,10 @@ async def get_place(place_id: int) -> PlacePublic:
     },
     response_model=PlacePublic,
 )
-async def update_place(place_id: int, place: PlaceUpdate) -> PlacePublic:
+async def update_place(
+    place_id: Annotated[int, Path(gt=0, description="Numeric place identifier")],
+    place: PlaceUpdate,
+) -> PlacePublic:
     if place_id not in places:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -141,7 +174,9 @@ async def update_place(place_id: int, place: PlaceUpdate) -> PlacePublic:
         },
     },
 )
-async def delete_place(place_id: int) -> Response:
+async def delete_place(
+    place_id: Annotated[int, Path(gt=0, description="Numeric place identifier")],
+) -> Response:
     if place_id not in places:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

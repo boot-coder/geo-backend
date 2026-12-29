@@ -116,3 +116,26 @@ def test_missing_place_returns_not_found() -> None:
     assert response.json() == {
         "detail": "Place 999 was not found",
     }
+
+
+def test_list_places_supports_pagination_search_and_header() -> None:
+    client.post("/places", json={"name": "Gateway of India", "city": "Mumbai"})
+    client.post("/places", json={"name": "India Gate", "city": "Delhi"})
+
+    response = client.get(
+        "/places",
+        params={"search": "india", "skip": 0, "limit": 1},
+        headers={"X-Request-ID": "learning-step-5"},
+    )
+
+    assert response.status_code == 200
+    assert response.headers["X-Request-ID"] == "learning-step-5"
+    assert len(response.json()) == 1
+
+
+def test_invalid_path_and_query_parameters() -> None:
+    invalid_id = client.get("/places/0")
+    invalid_limit = client.get("/places", params={"limit": 101})
+
+    assert invalid_id.status_code == 422
+    assert invalid_limit.status_code == 422
