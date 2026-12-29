@@ -1,0 +1,21 @@
+{
+  "shared": {
+    "errors": {
+      "generic": "एक त्रुटि हुई",
+      "notFound": "अनुरोधित संसाधन नहीं मिला"
+    },
+    "validation": {
+      "required": "यह फ़ील्ड आवश्यक है",
+      "invalid": "अमान्य मान",
+      "tooShort": "कम से कम {limit} अक्षर होने चाहिए",
+      "tooLong": "अधिकतम {limit} अक्षर होने चाहिए",
+      "greaterThanOrEqual": "मान {limit} या उससे अधिक होना चाहिए",
+      "greaterThan": "मान {limit} से अधिक होना चाहिए",
+      "lessThanOrEqual": "मान {limit} या उससे कम होना चाहिए",
+      "lessThan": "मान {limit} से कम होना चाहिए",
+      "integer": "मान्य पूर्णांक आवश्यक है",
+      "string": "मान्य पाठ आवश्यक है",
+      "extraForbidden": "अतिरिक्त फ़ील्ड की अनुमति नहीं है"
+    }
+  }
+}

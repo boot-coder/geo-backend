@@ -1,0 +1,21 @@
+{
+  "geoBackend": {
+    "common": {
+      "welcome": "Geo Backend में आपका स्वागत है"
+    },
+    "errors": {
+      "authentication": {
+        "invalidCredentials": "प्रमाणीकरण जानकारी अमान्य है"
+      },
+      "users": {
+        "emailAlreadyRegistered": "इस ईमेल से एक खाता पहले से मौजूद है"
+      },
+      "places": {
+        "notFound": "स्थान {place_id} नहीं मिला"
+      },
+      "validation": {
+        "failed": "अनुरोध का सत्यापन विफल हुआ"
+      }
+    }
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "shared": {
+    "errors": {
+      "generic": "An error occurred",
+      "notFound": "The requested resource was not found"
+    },
+    "validation": {
+      "required": "This field is required",
+      "invalid": "Invalid value",
+      "tooShort": "Must contain at least {limit} characters",
+      "tooLong": "Must contain at most {limit} characters",
+      "greaterThanOrEqual": "Must be greater than or equal to {limit}",
+      "greaterThan": "Must be greater than {limit}",
+      "lessThanOrEqual": "Must be less than or equal to {limit}",
+      "lessThan": "Must be less than {limit}",
+      "integer": "A valid integer is required",
+      "string": "A valid string is required",
+      "extraForbidden": "Unexpected fields are not permitted"
+    }
+  }
+}

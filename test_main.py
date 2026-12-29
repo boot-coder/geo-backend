@@ -1,13 +1,16 @@
-from fastapi.testclient import TestClient
+import json
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
 import jwt
+from fastapi.testclient import TestClient
 from pydantic import SecretStr
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from database import Base, get_db, settings
-from main import app
+from main import ERROR_MESSAGE_KEYS, VALIDATION_MESSAGE_KEYS, app
 from models import UserRecord
 from security import verify_password
 
@@ -40,10 +43,51 @@ def setup_function() -> None:
 
 
 def test_read_root() -> None:
-    response = client.get("/")
+    response = client.get("/", headers={"Accept-Language": "hi"})
 
     assert response.status_code == 200
-    assert response.json() == {"message": "Welcome to Geo Backend"}
+    assert response.json() == {
+        "message": "Welcome to Geo Backend",
+        "message_key": "geoBackend.common.welcome",
+    }
+
+
+def test_common_resource_catalogs_have_matching_keys() -> None:
+    locales_dir = Path(__file__).parent / "common-resources" / "locales"
+
+    def load_locale(locale: str) -> dict[str, object]:
+        catalog: dict[str, object] = {}
+        for resource_file in sorted((locales_dir / locale).glob("*.json")):
+            resource = json.loads(resource_file.read_text(encoding="utf-8"))
+            assert catalog.keys().isdisjoint(resource.keys())
+            catalog.update(resource)
+        return catalog
+
+    def flatten_keys(resource: dict[str, object], prefix: str = "") -> set[str]:
+        keys: set[str] = set()
+        for key, value in resource.items():
+            path = f"{prefix}.{key}" if prefix else key
+            if isinstance(value, dict):
+                keys.update(flatten_keys(value, path))
+            else:
+                keys.add(path)
+        return keys
+
+    english_keys = flatten_keys(load_locale("en"))
+    hindi_keys = flatten_keys(load_locale("hi"))
+    assert english_keys == hindi_keys
+    assert {
+        "geoBackend.common.welcome",
+        "geoBackend.errors.places.notFound",
+        "geoBackend.errors.validation.failed",
+        "shared.validation.lessThanOrEqual",
+    }.issubset(english_keys)
+    api_message_keys = (
+        set(ERROR_MESSAGE_KEYS.values())
+        | set(VALIDATION_MESSAGE_KEYS.values())
+        | {"geoBackend.common.welcome"}
+    )
+    assert api_message_keys.issubset(english_keys)
 
 
 def test_health_check() -> None:
@@ -141,8 +185,10 @@ def test_missing_place_returns_not_found() -> None:
     assert response.status_code == 404
     assert response.json() == {
         "error": {
-            "code": "NOT_FOUND",
+            "code": "PLACE_NOT_FOUND",
             "message": "Place 999 was not found",
+            "message_key": "geoBackend.errors.places.notFound",
+            "params": {"place_id": 999},
         }
     }
 
@@ -172,7 +218,14 @@ def test_invalid_path_and_query_parameters() -> None:
     invalid_response = invalid_limit.json()
     assert invalid_response["error"]["code"] == "VALIDATION_ERROR"
     assert invalid_response["error"]["message"] == "Request validation failed"
+    assert invalid_response["error"]["message_key"] == (
+        "geoBackend.errors.validation.failed"
+    )
     assert invalid_response["error"]["details"]
+    assert invalid_response["error"]["details"][0]["message_key"] == (
+        "shared.validation.lessThanOrEqual"
+    )
+    assert invalid_response["error"]["details"][0]["params"] == {"limit": 100}
 
 
 def test_registration_hashes_password_and_does_not_return_it() -> None:
@@ -207,6 +260,9 @@ def test_registration_rejects_duplicate_email_case_insensitively() -> None:
     assert first.status_code == 201
     assert duplicate.status_code == 409
     assert duplicate.json()["error"]["code"] == "EMAIL_ALREADY_REGISTERED"
+    assert duplicate.json()["error"]["message_key"] == (
+        "geoBackend.errors.users.emailAlreadyRegistered"
+    )
 
 
 def test_registration_validates_email_and_password_length() -> None:

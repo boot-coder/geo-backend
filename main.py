@@ -34,6 +34,66 @@ from security import (
     verify_password,
 )
 
+ERROR_MESSAGE_KEYS = {
+    "HTTP_ERROR": "shared.errors.generic",
+    "NOT_FOUND": "shared.errors.notFound",
+    "INVALID_CREDENTIALS": "geoBackend.errors.authentication.invalidCredentials",
+    "EMAIL_ALREADY_REGISTERED": "geoBackend.errors.users.emailAlreadyRegistered",
+    "PLACE_NOT_FOUND": "geoBackend.errors.places.notFound",
+    "VALIDATION_ERROR": "geoBackend.errors.validation.failed",
+}
+
+VALIDATION_MESSAGE_KEYS = {
+    "missing": "shared.validation.required",
+    "value_error": "shared.validation.invalid",
+    "string_too_short": "shared.validation.tooShort",
+    "string_too_long": "shared.validation.tooLong",
+    "greater_than_equal": "shared.validation.greaterThanOrEqual",
+    "greater_than": "shared.validation.greaterThan",
+    "less_than_equal": "shared.validation.lessThanOrEqual",
+    "less_than": "shared.validation.lessThan",
+    "int_parsing": "shared.validation.integer",
+    "int_type": "shared.validation.integer",
+    "string_type": "shared.validation.string",
+    "extra_forbidden": "shared.validation.extraForbidden",
+}
+
+
+def error_message(
+    code: str,
+    fallback: str,
+    parameters: dict[str, object] | None = None,
+) -> dict[str, object]:
+    return {
+        "code": code,
+        "message": fallback,
+        "message_key": ERROR_MESSAGE_KEYS.get(code, ERROR_MESSAGE_KEYS["HTTP_ERROR"]),
+        "params": parameters or {},
+    }
+
+
+def validation_message(error: dict[str, object]) -> dict[str, object]:
+    error_type = error.get("type")
+    key = VALIDATION_MESSAGE_KEYS.get(
+        error_type if isinstance(error_type, str) else "",
+        VALIDATION_MESSAGE_KEYS["value_error"],
+    )
+    parameters: dict[str, int | float] = {}
+    context = error.get("ctx")
+    if isinstance(context, dict):
+        for context_key in ("min_length", "max_length", "ge", "gt", "le", "lt"):
+            value = context.get(context_key)
+            if isinstance(value, (int, float)):
+                parameters["limit"] = value
+                break
+
+    fallback = error.get("msg")
+    return {
+        "message": fallback if isinstance(fallback, str) else "Invalid value",
+        "message_key": key,
+        "params": parameters,
+    }
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -64,16 +124,29 @@ async def http_exception_handler(
     del request
     if isinstance(exc.detail, dict):
         code = exc.detail.get("code", "HTTP_ERROR")
-        message = exc.detail.get("message", "An error occurred")
+        fallback = exc.detail.get("message", "An error occurred")
+        message_key = exc.detail.get(
+            "message_key",
+            ERROR_MESSAGE_KEYS.get(
+                code if isinstance(code, str) else "HTTP_ERROR",
+                ERROR_MESSAGE_KEYS["HTTP_ERROR"],
+            ),
+        )
+        parameters = exc.detail.get("params", {})
     else:
-        message = exc.detail
         code = "NOT_FOUND" if exc.status_code == status.HTTP_404_NOT_FOUND else "HTTP_ERROR"
+        fallback = exc.detail if isinstance(exc.detail, str) else "An error occurred"
+        error = error_message(code, fallback)
+        message_key = error["message_key"]
+        parameters = error["params"]
     return JSONResponse(
         status_code=exc.status_code,
         content={
             "error": {
                 "code": code,
-                "message": message,
+                "message": fallback,
+                "message_key": message_key,
+                "params": parameters,
             }
         },
         headers=exc.headers,
@@ -89,16 +162,16 @@ async def validation_exception_handler(
     details = [
         {
             "location": ".".join(str(part) for part in error["loc"]),
-            "message": error["msg"],
+            **validation_message(error),
         }
         for error in exc.errors()
     ]
+    error = error_message("VALIDATION_ERROR", "Request validation failed")
     return JSONResponse(
         status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
         content={
             "error": {
-                "code": "VALIDATION_ERROR",
-                "message": "Request validation failed",
+                **error,
                 "details": details,
             }
         },
@@ -147,10 +220,10 @@ class AccessToken(BaseModel):
 def authentication_error() -> HTTPException:
     return HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
-        detail={
-            "code": "INVALID_CREDENTIALS",
-            "message": "Authentication credentials are invalid",
-        },
+        detail=error_message(
+            "INVALID_CREDENTIALS",
+            "Authentication credentials are invalid",
+        ),
         headers={"WWW-Authenticate": "Bearer"},
     )
 
@@ -253,10 +326,10 @@ async def register_user(
     if existing_user is not None:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail={
-                "code": "EMAIL_ALREADY_REGISTERED",
-                "message": "An account with this email already exists",
-            },
+            detail=error_message(
+                "EMAIL_ALREADY_REGISTERED",
+                "An account with this email already exists",
+            ),
         )
 
     hashed_password = await run_in_threadpool(hash_password, user.password)
@@ -268,10 +341,10 @@ async def register_user(
         db.rollback()
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail={
-                "code": "EMAIL_ALREADY_REGISTERED",
-                "message": "An account with this email already exists",
-            },
+            detail=error_message(
+                "EMAIL_ALREADY_REGISTERED",
+                "An account with this email already exists",
+            ),
         ) from exc
     db.refresh(record)
     return UserPublic(id=record.id, email=record.email)
@@ -304,7 +377,10 @@ class PlacePublic(BaseModel):
 
 @app.get("/")
 async def read_root() -> dict[str, str]:
-    return {"message": "Welcome to Geo Backend"}
+    return {
+        "message": "Welcome to Geo Backend",
+        "message_key": "geoBackend.common.welcome",
+    }
 
 
 @app.get("/health")
@@ -398,7 +474,11 @@ async def get_place(
     if place is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Place {place_id} was not found",
+            detail=error_message(
+                "PLACE_NOT_FOUND",
+                f"Place {place_id} was not found",
+                {"place_id": place_id},
+            ),
         )
     return PlacePublic(id=place.id, name=place.name, city=place.city)
 
@@ -423,7 +503,11 @@ async def update_place(
     if record is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Place {place_id} was not found",
+            detail=error_message(
+                "PLACE_NOT_FOUND",
+                f"Place {place_id} was not found",
+                {"place_id": place_id},
+            ),
         )
     record.name = place.name
     record.city = place.city
@@ -454,7 +538,11 @@ async def delete_place(
     if record is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Place {place_id} was not found",
+            detail=error_message(
+                "PLACE_NOT_FOUND",
+                f"Place {place_id} was not found",
+                {"place_id": place_id},
+            ),
         )
     db.delete(record)
     db.commit()

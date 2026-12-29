@@ -1,0 +1,21 @@
+{
+  "geoBackend": {
+    "common": {
+      "welcome": "Welcome to Geo Backend"
+    },
+    "errors": {
+      "authentication": {
+        "invalidCredentials": "Authentication credentials are invalid"
+      },
+      "users": {
+        "emailAlreadyRegistered": "An account with this email already exists"
+      },
+      "places": {
+        "notFound": "Place {place_id} was not found"
+      },
+      "validation": {
+        "failed": "Request validation failed"
+      }
+    }
+  }
+}
