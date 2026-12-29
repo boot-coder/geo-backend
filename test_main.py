@@ -45,6 +45,7 @@ def test_create_list_and_get_place() -> None:
     )
 
     assert create_response.status_code == 201
+    assert create_response.headers["location"] == "/places/1"
     assert create_response.json() == {
         "id": 1,
         "name": "Gateway of India",
@@ -53,10 +54,34 @@ def test_create_list_and_get_place() -> None:
 
     list_response = client.get("/places")
     assert list_response.status_code == 200
+    assert list_response.json() == [
+        {
+            "id": 1,
+            "name": "Gateway of India",
+            "city": "Mumbai",
+        }
+    ]
 
     get_response = client.get("/places/1")
     assert get_response.status_code == 200
     assert get_response.json()["name"] == "Gateway of India"
+
+
+def test_create_place_validates_payload() -> None:
+    missing_field = client.post("/places", json={"name": "Gateway of India"})
+    assert missing_field.status_code == 422
+
+    whitespace = client.post(
+        "/places",
+        json={"name": "   ", "city": "Mumbai"},
+    )
+    assert whitespace.status_code == 422
+
+    extra_field = client.post(
+        "/places",
+        json={"name": "India Gate", "city": "Delhi", "country": "India"},
+    )
+    assert extra_field.status_code == 422
 
 
 def test_update_place() -> None:

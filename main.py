@@ -1,4 +1,5 @@
 from fastapi import APIRouter, FastAPI, HTTPException, Response, status
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 app = FastAPI(
@@ -8,7 +9,34 @@ app = FastAPI(
 )
 
 places_router = APIRouter(prefix="/places", tags=["places"])
-places: dict[int, dict[str, str]] = {}
+
+
+class PlaceCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=100)
+    city: str = Field(min_length=1, max_length=100)
+
+    @field_validator("name", "city")
+    @classmethod
+    def trim_whitespace(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("must not contain only whitespace")
+        return value
+
+
+class PlaceUpdate(PlaceCreate):
+    pass
+
+
+class PlacePublic(BaseModel):
+    id: int
+    name: str
+    city: str
+
+
+places: dict[int, PlaceCreate] = {}
 next_place_id = 1
 
 
@@ -26,9 +54,13 @@ async def health_check() -> dict[str, str]:
     "",
     summary="List places",
     description="Returns all places currently stored by the service.",
+    response_model=list[PlacePublic],
 )
-async def list_places() -> dict[int, dict[str, str]]:
-    return places
+async def list_places() -> list[PlacePublic]:
+    return [
+        PlacePublic(id=place_id, **place.model_dump())
+        for place_id, place in places.items()
+    ]
 
 
 @places_router.post(
@@ -36,14 +68,21 @@ async def list_places() -> dict[int, dict[str, str]]:
     status_code=status.HTTP_201_CREATED,
     summary="Create a place",
     description="Creates a new place and returns it with its generated identifier.",
+    response_model=PlacePublic,
+    responses={
+        status.HTTP_422_UNPROCESSABLE_CONTENT: {
+            "description": "Request body failed validation",
+        },
+    },
 )
-async def create_place(place: dict[str, str]) -> dict[str, str | int]:
+async def create_place(response: Response, place: PlaceCreate) -> PlacePublic:
     global next_place_id
 
     place_id = next_place_id
     next_place_id += 1
     places[place_id] = place
-    return {"id": place_id, **place}
+    response.headers["Location"] = f"/places/{place_id}"
+    return PlacePublic(id=place_id, **place.model_dump())
 
 
 @places_router.get(
@@ -55,15 +94,16 @@ async def create_place(place: dict[str, str]) -> dict[str, str | int]:
             "description": "Place was not found",
         },
     },
+    response_model=PlacePublic,
 )
-async def get_place(place_id: int) -> dict[str, str | int]:
+async def get_place(place_id: int) -> PlacePublic:
     place = places.get(place_id)
     if place is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Place {place_id} was not found",
         )
-    return {"id": place_id, **place}
+    return PlacePublic(id=place_id, **place.model_dump())
 
 
 @places_router.put(
@@ -75,15 +115,16 @@ async def get_place(place_id: int) -> dict[str, str | int]:
             "description": "Place was not found",
         },
     },
+    response_model=PlacePublic,
 )
-async def update_place(place_id: int, place: dict[str, str]) -> dict[str, str | int]:
+async def update_place(place_id: int, place: PlaceUpdate) -> PlacePublic:
     if place_id not in places:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Place {place_id} was not found",
         )
     places[place_id] = place
-    return {"id": place_id, **place}
+    return PlacePublic(id=place_id, **place.model_dump())
 
 
 @places_router.delete(
