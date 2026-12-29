@@ -1,0 +1,13 @@
+Metadata-Version: 2.4
+Name: geo-backend
+Version: 0.1.0
+Summary: Learning project for professional FastAPI development
+Requires-Python: >=3.13
+Requires-Dist: fastapi[standard]<1,>=0.170
+Requires-Dist: pydantic-settings<3,>=2.7
+Requires-Dist: email-validator<3,>=2
+Requires-Dist: sqlalchemy<2.1,>=2.0
+Requires-Dist: psycopg[binary]<4,>=3.2
+Requires-Dist: pwdlib[argon2]<1,>=0.2
+Requires-Dist: alembic<2,>=1.14
+Requires-Dist: pytest<10,>=9

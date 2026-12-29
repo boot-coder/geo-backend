@@ -16,12 +16,15 @@ from fastapi import (
 )
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 
 from database import engine, get_db
-from models import PlaceRecord
+from models import PlaceRecord, UserRecord
+from security import hash_password
 
 
 @asynccontextmanager
@@ -45,15 +48,18 @@ async def http_exception_handler(
     exc: HTTPException,
 ) -> JSONResponse:
     del request
-    code = exc.detail if isinstance(exc.detail, str) else "HTTP_ERROR"
-    if exc.status_code == status.HTTP_404_NOT_FOUND:
-        code = "NOT_FOUND"
+    if isinstance(exc.detail, dict):
+        code = exc.detail.get("code", "HTTP_ERROR")
+        message = exc.detail.get("message", "An error occurred")
+    else:
+        message = exc.detail
+        code = "NOT_FOUND" if exc.status_code == status.HTTP_404_NOT_FOUND else "HTTP_ERROR"
     return JSONResponse(
         status_code=exc.status_code,
         content={
             "error": {
                 "code": code,
-                "message": exc.detail,
+                "message": message,
             }
         },
     )
@@ -84,6 +90,71 @@ async def validation_exception_handler(
     )
 
 places_router = APIRouter(prefix="/places", tags=["places"])
+auth_router = APIRouter(prefix="/auth", tags=["authentication"])
+
+
+class UserRegister(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    email: EmailStr
+    password: str = Field(min_length=12, max_length=128)
+
+    @field_validator("email", mode="after")
+    @classmethod
+    def normalize_email(cls, value: EmailStr) -> str:
+        return str(value).casefold()
+
+
+class UserPublic(BaseModel):
+    id: int
+    email: EmailStr
+
+
+@auth_router.post(
+    "/register",
+    status_code=status.HTTP_201_CREATED,
+    summary="Register an account",
+    description="Creates an account and stores only a one-way password hash.",
+    response_model=UserPublic,
+    responses={
+        status.HTTP_409_CONFLICT: {
+            "description": "An account with this email already exists",
+        },
+        status.HTTP_422_UNPROCESSABLE_CONTENT: {
+            "description": "Request body failed validation",
+        },
+    },
+)
+async def register_user(
+    user: UserRegister,
+    db: Annotated[Session, Depends(get_db)],
+) -> UserPublic:
+    existing_user = db.query(UserRecord).filter(UserRecord.email == user.email).first()
+    if existing_user is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "code": "EMAIL_ALREADY_REGISTERED",
+                "message": "An account with this email already exists",
+            },
+        )
+
+    hashed_password = await run_in_threadpool(hash_password, user.password)
+    record = UserRecord(email=user.email, password_hash=hashed_password)
+    db.add(record)
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "code": "EMAIL_ALREADY_REGISTERED",
+                "message": "An account with this email already exists",
+            },
+        ) from exc
+    db.refresh(record)
+    return UserPublic(id=record.id, email=record.email)
 
 
 class PlaceCreate(BaseModel):
@@ -271,3 +342,4 @@ async def delete_place(
 
 
 app.include_router(places_router)
+app.include_router(auth_router)

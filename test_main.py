@@ -5,6 +5,8 @@ from sqlalchemy.pool import StaticPool
 
 from database import Base, get_db
 from main import app
+from models import UserRecord
+from security import verify_password
 
 
 test_engine = create_engine(
@@ -162,3 +164,51 @@ def test_invalid_path_and_query_parameters() -> None:
     assert invalid_response["error"]["code"] == "VALIDATION_ERROR"
     assert invalid_response["error"]["message"] == "Request validation failed"
     assert invalid_response["error"]["details"]
+
+
+def test_registration_hashes_password_and_does_not_return_it() -> None:
+    response = client.post(
+        "/auth/register",
+        json={"email": "Learner@Example.com", "password": "correct horse battery"},
+    )
+
+    assert response.status_code == 201
+    assert response.json() == {"id": 1, "email": "learner@example.com"}
+    assert "password" not in response.json()
+    assert "password_hash" not in response.json()
+
+    db = TestSessionLocal()
+    try:
+        stored_user = db.query(UserRecord).one()
+        assert stored_user.password_hash != "correct horse battery"
+        assert verify_password("correct horse battery", stored_user.password_hash)
+        assert not verify_password("incorrect password", stored_user.password_hash)
+    finally:
+        db.close()
+
+
+def test_registration_rejects_duplicate_email_case_insensitively() -> None:
+    payload = {"email": "Learner@Example.com", "password": "correct horse battery"}
+    first = client.post("/auth/register", json=payload)
+    duplicate = client.post(
+        "/auth/register",
+        json={"email": "learner@example.com", "password": "another secure password"},
+    )
+
+    assert first.status_code == 201
+    assert duplicate.status_code == 409
+    assert duplicate.json()["error"]["code"] == "EMAIL_ALREADY_REGISTERED"
+
+
+def test_registration_validates_email_and_password_length() -> None:
+    invalid_email = client.post(
+        "/auth/register",
+        json={"email": "not-an-email", "password": "correct horse battery"},
+    )
+    short_password = client.post(
+        "/auth/register",
+        json={"email": "learner@example.com", "password": "too-short"},
+    )
+
+    assert invalid_email.status_code == 422
+    assert short_password.status_code == 422

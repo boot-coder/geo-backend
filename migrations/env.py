@@ -1,8 +1,5 @@
 from logging.config import fileConfig
 
-from sqlalchemy import engine_from_config
-from sqlalchemy import pool
-
 from alembic import context
 from database import Base, engine, settings
 from models import PlaceRecord
@@ -32,7 +29,10 @@ def include_object(
     compare_to,
 ) -> bool:
     del reflected, compare_to
-    return type_ == "table" and name == "places" if name else True
+    if type_ == "table":
+        return name in target_metadata.tables
+    parent_table = getattr(object_, "table", None)
+    return parent_table is None or parent_table.name in target_metadata.tables
 
 # other values from the config, defined by the needs of env.py,
 # can be acquired:
