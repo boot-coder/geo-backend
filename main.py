@@ -1,6 +1,18 @@
 from typing import Annotated
 
-from fastapi import APIRouter, FastAPI, Header, HTTPException, Path, Query, Response, status
+from fastapi import (
+    APIRouter,
+    FastAPI,
+    Header,
+    HTTPException,
+    Path,
+    Query,
+    Request,
+    Response,
+    status,
+)
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
@@ -9,6 +21,51 @@ app = FastAPI(
     description="Backend API for learning professional FastAPI development.",
     version="0.1.0",
 )
+
+
+@app.exception_handler(HTTPException)
+async def http_exception_handler(
+    request: Request,
+    exc: HTTPException,
+) -> JSONResponse:
+    del request
+    code = exc.detail if isinstance(exc.detail, str) else "HTTP_ERROR"
+    if exc.status_code == status.HTTP_404_NOT_FOUND:
+        code = "NOT_FOUND"
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={
+            "error": {
+                "code": code,
+                "message": exc.detail,
+            }
+        },
+    )
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_exception_handler(
+    request: Request,
+    exc: RequestValidationError,
+) -> JSONResponse:
+    del request
+    details = [
+        {
+            "location": ".".join(str(part) for part in error["loc"]),
+            "message": error["msg"],
+        }
+        for error in exc.errors()
+    ]
+    return JSONResponse(
+        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+        content={
+            "error": {
+                "code": "VALIDATION_ERROR",
+                "message": "Request validation failed",
+                "details": details,
+            }
+        },
+    )
 
 places_router = APIRouter(prefix="/places", tags=["places"])
 

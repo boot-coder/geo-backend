@@ -114,7 +114,10 @@ def test_missing_place_returns_not_found() -> None:
 
     assert response.status_code == 404
     assert response.json() == {
-        "detail": "Place 999 was not found",
+        "error": {
+            "code": "NOT_FOUND",
+            "message": "Place 999 was not found",
+        }
     }
 
 
@@ -139,3 +142,8 @@ def test_invalid_path_and_query_parameters() -> None:
 
     assert invalid_id.status_code == 422
     assert invalid_limit.status_code == 422
+
+    invalid_response = invalid_limit.json()
+    assert invalid_response["error"]["code"] == "VALIDATION_ERROR"
+    assert invalid_response["error"]["message"] == "Request validation failed"
+    assert invalid_response["error"]["details"]
